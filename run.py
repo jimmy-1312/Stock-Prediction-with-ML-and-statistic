@@ -3,11 +3,10 @@ from data.load_data import filter_tickers,load_features_data,load_date
 from data.preprocess import cross_sectional_norm,forward_split,flatten,group_by_stock
 from model.lightGBM import train_lightgbm_model
 from profolio.tools import profolio_simulation,save_profolio_plot
-from quantitative.tools import quantitative_result,save_quantitative_result
+from quantitative.tools import quantitative_result,save_quantitative_result, save_summary_result
 
 import numpy as np
 import pandas as pd
-from scipy.stats import t
 from sklearn.metrics import mean_squared_error, r2_score
 import matplotlib.pyplot as plt
 import yfinance as yf
@@ -19,8 +18,9 @@ custom_features = ["RESI5", "WVMA5", "RSQR5", "KLEN", "RSQR10", "CORR5", "CORD5"
 cross_norm = False
 split_ratio = 0.8
 model_type = "lightgbm"
+summary = True
 starting_value = 100000 #100k usd , 十萬美元
-seeds = [67]
+seeds = (np.arange(50)+1)
 k = 50
 start = "2024-10-08 00:00:00-04:00"
 end = "2026-08-31 00:00:00-04:00"
@@ -47,12 +47,8 @@ train_data = flatten(train_data)
 X_train,Y_train = train_data[:,:-1],train_data[:,-1]
 
 
-ann_return_list = []
-base_return_list = []
-max_dd_list = []
-ic_mean_list = []
-postive_ic_rate_list = []
-sharpe_ratio_list = []
+result_list = []
+dif_rows = []
 
 for seed in seeds:
     #train model
@@ -73,111 +69,50 @@ for seed in seeds:
         k=k,
     )
     # save profolio plot
-    fig_path = f"./result/profolio/k={k}_CN={'T' if cross_norm else 'F'}_seed={seed}_initial={starting_value/1000000}m.png"
-    save_profolio_plot(
-        prof=prof,
-        rand=rand,
-        base=base,
-        cross_norm=cross_norm,
-        start=start,
-        end=end,
-        fig_path=fig_path,
-    )
+    # fig_path = f"./result/profolio/k={k}_CN={'T' if cross_norm else 'F'}_seed={seed}_initial={starting_value/1000000}m.png"
+    # save_profolio_plot(
+    #     prof=prof,
+    #     rand=rand,
+    #     base=base,
+    #     cross_norm=cross_norm,
+    #     start=start,
+    #     end=end,
+    #     fig_path=fig_path,
+    # )
 
     #Qauntify the result
     result = quantitative_result(
         prof=prof,
-        rand=rand,
         base=base,
         n_days=n_days,
         total_ic=total_ic,
     )
     #Save the quantification result
-    save_path = f"./result/quantitative/k={k}_CN={'T' if cross_norm else 'F'}_seed={seed}_initial={starting_value/1000000}m.txt"
-    save_quantitative_result(
-        save_path=save_path,
-        result=result,
-    )
+    # save_path = f"./result/quantitative/k={k}_CN={'T' if cross_norm else 'F'}_seed={seed}_initial={starting_value/1000000}m.csv"
+    # save_quantitative_result(
+    #     save_path=save_path,
+    #     result=result,
+    # )
     
-    # ann_return,base_return,max_dd,ic_mean,postive_ic_rate,sharpe_ratio = result
-
-    # ann_return_list.append(ann_return)
-    # base_return_list.append(base_return)
-    # max_dd_list.append(max_dd)
-    # ic_mean_list.append(ic_mean)
-    # postive_ic_rate_list.append(postive_ic_rate)
-    # sharpe_ratio_list.append(sharpe_ratio)
+    #Append for summary use
+    result_list.append(result)
+    dif_rows.append({
+            "Annualized Return": result[0][0],
+            "Maximum Drawdown": result[0][1],
+            "Sharpe Ratio": result[0][2],
+            "Mean IC": result[0][3],
+            "Positive IC Rate": result[0][4],
+        })
 
     print(f"finished seed:{seed}")
 
+save_path = (
+        f"./result/quantitative/"
+        f"summary_k={k}_CN={'T' if cross_norm else 'F'}.csv"
+    )
 
-# metric_lists = {
-#     "Annualized Return": ann_return_list,
-#     "Base Annualized Return": base_return_list,
-#     "Maximum Drawdown": max_dd_list,
-#     "Mean IC": ic_mean_list,
-#     "Positive IC Rate": postive_ic_rate_list,
-#     "Sharpe Ratio": sharpe_ratio_list,
-# }
+if summary:
+    save_summary_result(save_path=save_path,result_list=result_list)
 
-# percentage_metrics = {
-#     "Annualized Return",
-#     "Base Annualized Return",
-#     "Maximum Drawdown",
-#     "Positive IC Rate",
-# }
-
-# rows = []
-
-# for metric_name, values in metric_lists.items():
-#     values = np.asarray(values, dtype=float)
-#     n = len(values)
-
-#     if n < 2:
-#         raise ValueError(
-#             f"{metric_name} needs at least two values to calculate SD and 95% CI."
-#         )
-
-#     if not np.all(np.isfinite(values)):
-#         raise ValueError(f"{metric_name} contains NaN or infinite values.")
-
-#     mean = np.mean(values)
-#     sd = np.std(values, ddof=1)
-
-#     se = sd / np.sqrt(n)
-#     critical_value = t.ppf(0.975, df=n - 1)
-#     margin = critical_value * se
-
-#     lower = mean - margin
-#     upper = mean + margin
-
-#     if metric_name in percentage_metrics:
-#         mean_text = f"{mean * 100:.2f}%"
-#         se_text = f"{se * 100:.2f}%"
-#         ci_text = f"[{lower * 100:.2f}%, {upper * 100:.2f}%]"
-#     elif metric_name == "Mean IC":
-#         mean_text = f"{mean:.4f}"
-#         se_text = f"{se:.4f}"
-#         ci_text = f"[{lower:.4f}, {upper:.4f}]"
-#     else:
-#         mean_text = f"{mean:.2f}"
-#         se_text = f"{se:.2f}"
-#         ci_text = f"[{lower:.2f}, {upper:.2f}]"
-
-#     rows.append({
-#         "Metric": metric_name,
-#         "Mean": mean_text,
-#         "SE": se_text,
-#         "95% CI": ci_text,
-#     })
-
-# summary_table = pd.DataFrame(rows)
-
-# summary_path = (
-#     f"./result/quantitative/"
-#     f"summary_k={k}_CN={'T' if cross_norm else 'F'}.csv"
-# )
-
-# summary_table.to_csv(summary_path, index=False, encoding="utf-8")
-
-# print(f"Summary table successfully saved to {summary_path}")
+dif_table = pd.DataFrame(dif_rows)
+dif_table.to_csv(f"./result/quantitative/dif_table_CN={'T' if cross_norm else 'F'}.csv", index=False, encoding="utf-8")
