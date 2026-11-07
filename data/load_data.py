@@ -34,12 +34,24 @@ def load_features_data(tickers):
     [Return]
         data:shape of (N_stocks,N_days,N_features)
     """
+    if not tickers:
+        raise ValueError("No tickers available to load features")
     stock_list = []
+    reference_index = None
+    reference_columns = None
 
     for ticker in tickers:
-        df = pd.read_csv(f"./save/features_20/{ticker}_features.csv",index_col=0).values
-        
-        stock_list.append(df)
+        df = pd.read_csv(f"./save/features_20/{ticker}_features.csv",index_col=0)
+        if df.index.has_duplicates or not df.index.is_monotonic_increasing:
+            raise ValueError(f"{ticker}: feature dates must be unique and ordered")
+        if reference_index is None:
+            reference_index, reference_columns = df.index, df.columns
+        elif not df.index.equals(reference_index) or not df.columns.equals(reference_columns):
+            raise ValueError(f"{ticker}: feature dates or columns do not match the other stocks")
+        values = df.to_numpy(dtype=float)
+        if not np.isfinite(values).all():
+            raise ValueError(f"{ticker}: features contain missing or non-finite values")
+        stock_list.append(values)
 
     data = np.stack(stock_list,axis=0)
     return data
