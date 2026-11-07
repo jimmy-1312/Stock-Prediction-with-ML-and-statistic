@@ -1,0 +1,92 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+import pandas as pd
+
+from data.load_data import load_features_data
+from data.preprocess import flatten, forward_split
+from profolio.commission import Commission_System
+from profolio.profolio import Profolio
+from profolio.tools import profolio_simulation
+from quantitative.tools import Annualized_Return, MaxDown
+
+
+class TestModel:
+    def predict(self, features):
+        return features[:, 0]
+
+
+class PipelineTests(unittest.TestCase):
+    def test_forward_split_preserves_time_order(self):
+        data = np.arange(24).reshape(2, 6, 2)
+        train, valid = forward_split(data, 0.5)
+        np.testing.assert_array_equal(train, data[:, :3])
+        np.testing.assert_array_equal(valid, data[:, 3:])
+        self.assertEqual(flatten(train).shape, (6, 2))
+
+    def test_commission_and_portfolio_round_trip(self):
+        system = Commission_System()
+        shares, buy_fee = system.buy(10, 1000)
+        received, sell_fee = system.sell(10, shares)
+        self.assertGreater(buy_fee, 0)
+        self.assertGreater(sell_fee, 0)
+        self.assertLess(received, 1000)
+        portfolio = Profolio(["A", "B"], 1000)
+        portfolio.buy([0], np.array([10.0, 20.0]))
+        self.assertLess(portfolio.calculate_net_worth(np.array([10.0, 20.0])), 1000)
+        portfolio.sell([0], np.array([10.0, 20.0]))
+        self.assertAlmostEqual(portfolio.cash, received, places=3)
+
+    def test_performance_metrics(self):
+        annualized, baseline = Annualized_Return([100, 110], [100, 105], 252)
+        self.assertAlmostEqual(annualized, 0.1)
+        self.assertAlmostEqual(baseline, 0.05)
+        self.assertAlmostEqual(MaxDown([100, 120, 90, 110]), -0.25)
+
+    def test_feature_date_mismatch_is_rejected(self):
+        with tempfile.TemporaryDirectory() as folder:
+            feature_dir = Path(folder) / "save" / "features_20"
+            feature_dir.mkdir(parents=True)
+            pd.DataFrame({"feature": [1, 2], "Return": [0, 0]}, index=["2020-01-01", "2020-01-02"]).to_csv(feature_dir / "A_features.csv")
+            pd.DataFrame({"feature": [1, 2], "Return": [0, 0]}, index=["2020-01-01", "2020-01-03"]).to_csv(feature_dir / "B_features.csv")
+            previous = os.getcwd()
+            try:
+                os.chdir(folder)
+                with self.assertRaisesRegex(ValueError, "feature dates"):
+                    load_features_data(["A", "B"])
+            finally:
+                os.chdir(previous)
+
+    def test_simulation_checks_dates_and_seeds_random_portfolio(self):
+        dates = ["2020-01-01", "2020-01-02", "2020-01-03"]
+        frames = {
+            "save/data/^GSPC.csv": pd.DataFrame({"Close": [100.0, 101.0, 102.0]}, index=dates),
+            "save/data/A.csv": pd.DataFrame({"Close": [10.0, 11.0, 12.0]}, index=dates),
+            "save/data/B.csv": pd.DataFrame({"Close": [20.0, 19.0, 18.0]}, index=dates),
+            "save/data/C.csv": pd.DataFrame({"Close": [30.0, 31.0, 32.0]}, index=dates),
+        }
+        data = np.array([[[1, 0.1], [1, 0.2]], [[2, 0.2], [2, 0.3]], [[3, 0.3], [3, 0.4]]])
+
+        def read_csv(path, **kwargs):
+            return frames[path].copy()
+
+        with patch("profolio.tools.pd.read_csv", side_effect=read_csv):
+            args = (1000, ["A", "B", "C"], TestModel(), data, data, dates[0], dates[-1], 2, 1)
+            first = profolio_simulation(*args, expected_dates=dates[:-1], seed=42)
+            second = profolio_simulation(*args, expected_dates=dates[:-1], seed=42)
+            self.assertEqual(first, second)
+            self.assertEqual(len(first[0]), 3)
+            np.testing.assert_allclose(first[2], [1000, 1010, 1020])
+            with self.assertRaisesRegex(ValueError, "feature dates"):
+                profolio_simulation(*args, expected_dates=["2020-01-02", "2020-01-03"])
+            frames["save/data/B.csv"].index = ["2020-01-01", "2020-01-02", "2020-01-04"]
+            with self.assertRaisesRegex(ValueError, "price dates"):
+                profolio_simulation(*args, expected_dates=dates[:-1])
+
+
+if __name__ == "__main__":
+    unittest.main()
