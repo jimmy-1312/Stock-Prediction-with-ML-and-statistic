@@ -34,6 +34,8 @@ class Profolio():
             amount_per_stock = self.cash/num_stocks
         else:
             return total_trading_fee
+        if amount_per_stock <= self.system.minimum_commission_fee:
+            raise ValueError("Insufficient cash to buy the selected stocks after minimum commissions")
         
         for idx in buy_list:
             ticker = self.tickers[idx]
@@ -97,4 +99,8 @@ class Profolio():
             else:
                 buy_list.append(idx)
         
+        if buy_list and self.cash <= len(buy_list) * self.system.minimum_commission_fee:
+            self.sell(list(self.holding), stock_price)
+            buy_list = list(selected_stock_idx)
+
         self.buy(buy_list,stock_price)

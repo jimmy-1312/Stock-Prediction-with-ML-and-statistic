@@ -69,7 +69,11 @@ def quantitative_result(prof,base,n_days,total_ic):
     return prof_result, base_result
 
 def save_quantitative_result(save_path,result):
-    prof_result, base_result = result
+    if isinstance(result, dict):
+        columns = result
+    else:
+        prof_result, base_result = result
+        columns = {"Our Model": prof_result, "Baseline": base_result}
     
     # with open(save_path, "w", encoding="utf-8") as f:
     #     f.write("\n" + "="*30 + " QUANT PERFORMANCE REPORT " + "="*30 + "\n")
@@ -97,23 +101,19 @@ def save_quantitative_result(save_path,result):
         "Positive IC Rate",
     )
 
-    for metric_name, prof_metric, base_metric in zip(metric_lists,prof_result,base_result):
-        if metric_name in percentage_metrics:
-            prof_text = f"{prof_metric * 100:.2f}%"
-            base_text = f"{base_metric * 100:.2f}%" if base_metric != None else "/"
-        elif metric_name == "Mean IC":
-            prof_text = f"{prof_metric:.4f}"
-            base_text = f"{base_metric:.4f}" if base_metric != None else "/"
-        else:
-            prof_text = f"{prof_metric:.2f}"
-            base_text = f"{base_metric:.2f}" if base_metric != None else "/"
-        
-
-        rows.append({
-            "Metric": metric_name,
-            "Our Model": prof_text,
-            "Baseline": base_text,
-        })
+    for i, metric_name in enumerate(metric_lists):
+        row = {"Metric": metric_name}
+        for name, metrics in columns.items():
+            value = metrics[i]
+            if value is None:
+                row[name] = "/"
+            elif metric_name in percentage_metrics:
+                row[name] = f"{value * 100:.2f}%"
+            elif metric_name == "Mean IC":
+                row[name] = f"{value:.4f}"
+            else:
+                row[name] = f"{value:.2f}"
+        rows.append(row)
     
     summary_table = pd.DataFrame(rows)
     summary_table.to_csv(save_path, index=False, encoding="utf-8")

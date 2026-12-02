@@ -1,6 +1,6 @@
  # Stock Prediction
 
-This project uses historical stock data and technical features to train a LightGBM **regression** model. Stocks are ranked by predicted next-day return and the top 50 are selected for a simulated portfolio. The historical backtest showed a higher return than a buy-and-hold S&P 500 price-index baseline, subject to the limitations below.
+This project uses historical stock data and technical features to train a LightGBM **regression** model. Stocks are ranked by predicted next-day return and used to compare three portfolio strategies. The historical backtest showed a higher return than a buy-and-hold S&P 500 price-index baseline, subject to the limitations below.
 
 ## File structure
 
@@ -24,6 +24,7 @@ model/
 profolio/
     commission.py          Trading-fee calculations
     profolio.py            Portfolio state and trading operations
+    strategies.py          Three stock-selection rules
     tools.py               Portfolio simulation and plot utilities
 
 quantitative/
@@ -52,6 +53,7 @@ From the project root, run:
 
 conda activate [your_new_env]
 pip install -r requirements.txt
+$env:PYTHONUTF8 = "1"
 python main.py
 ```
 
@@ -74,7 +76,15 @@ python main.py --cross-norm --seeds 15 43
 python main.py --help
 ```
 
-The original default split, backtest dates, initial capital and top-50 strategy are retained. The feature dates and benchmark/stock price dates must align exactly; changing the split or dates may require changing both together. The random baseline uses a reproducible seed for each run.
+The original default split, backtest dates and initial capital are retained. The feature dates and benchmark/stock price dates must align exactly; changing the split or dates may require changing both together. The random baseline uses a reproducible seed for each run.
+
+The three strategies use the groups in `PCA/output/stock_groups.json`:
+
+1. Select the top 50 stocks.
+2. Among those top 50, keep only stocks belonging to the three groups with the most selections. Count ties are resolved by the highest-ranked stock in the group.
+3. Consider only the top half of all stocks, then select at most five of the highest-ranked stocks in each group. Groups with fewer than five stocks in the top half contribute fewer, and some may contribute none. For an odd number of eligible stocks, the top-half count is rounded down. The run stops if any eligible stock lacks a group.
+
+The existing portfolio trading logic is retained: available cash is divided equally among newly purchased stocks, while continuing holdings are not rebalanced and their weights may drift. If there is not enough cash to cover minimum commissions for new holdings, all selected holdings are sold and repurchased to fund the expansion, incurring trading fees.
 
 Run the automated tests with:
 
@@ -87,10 +97,9 @@ python -m unittest discover -s tests -v
 The script saves:
 
 - A portfolio chart in `result/profolio/`
-- A quantitative report in `result/quantitative/`
-- Per-seed dated portfolio values and daily returns, including rank IC, in `result/quantitative/`
+- A quantitative comparison CSV in `result/quantitative/`
 
-The report includes annualized return, S&P 500 return, maximum drawdown, mean Rank IC, positive IC days and Sharpe ratio. The backtest also compares the model portfolio with a random portfolio and the S&P 500.
+The chart compares the three strategies, a random portfolio and the S&P 500. The CSV compares the three strategies and the benchmark using the existing annualized return, maximum drawdown, Sharpe ratio, mean Rank IC and positive IC rate. Rank IC and positive IC rate evaluate the same model ranking across the full stock universe, so they are identical for the three strategies rather than strategy-specific. New comparison files have a `_strategies` suffix, preserving historical result files.
 
 ### Portfolio performance(with a random seed)
 
@@ -130,16 +139,27 @@ For the one-sided test of whether mean model return exceeds mean baseline return
 
 With the 10-day block, the null was not rejected at the 5% level. The conclusion is borderline and sensitive to block length; these results do not prove future or risk-adjusted outperformance. The legacy input has no dates, so its original alignment should be verified.
 
-Reproduce the analysis, or analyze a newly exported returns file:
+Reproduce the existing return analysis:
 
 ```powershell
 python return_analysis.py return_data.csv
-python return_analysis.py "result\quantitative\k=50_CN=F_seed=15_initial=0.1m_returns.csv"
 ```
+
+To generate paired daily returns from a fresh backtest and test a strategy:
+
+```powershell
+python return_analysis.py --strategy 3
+python return_analysis.py --strategy 2 --cross-norm --model-seed 15 --confidence-level 90
+```
+
+Choose `--strategy 1`, `2`, or `3`. The backtest uses the defaults from `main.py` and computes paired returns in memory. The test results are saved as a text file in `result/quantitative/`; use `--output` to select another path. Existing files are not overwritten. `--model-seed` controls training, while `--seed` controls the bootstrap. Without `--strategy`, the command continues to analyze an existing CSV.
+
+The reported decision uses the existing **one-sided** test, H0: mean strategy-minus-baseline return <= 0 versus H1: > 0. `--confidence-level` accepts a percentage between 0 and 100 (default 95); the significance level is 100% minus the confidence level. Decisions are shown for each block length and can be sensitive to that choice. This tests mean return, not risk-adjusted performance; the backtest limitations below also apply.
 
 ### Backtest limitations
 
 - **Potential look-ahead bias:** some features use the day's final close, high, low or volume, while the simulator trades at that same close. The existing timing is retained for comparability, but may not be executable and can overstate performance.
+- The current PCA groups use a return beginning on 2024-10-08, the first default backtest day. Applying those groups at that day's close also introduces look-ahead bias; fit groups only using information available before each trading decision for an unbiased evaluation.
 - The benchmark is the S&P 500 price index, not necessarily an investable total-return series. Verify dividend treatment, slippage and costs before interpreting comparisons.
 - The stock universe and selection of features or model settings may introduce survivorship or selection bias. Use a genuinely untouched chronological test period and consider multiple-testing effects.
 - Summary intervals across model seeds measure variation among those runs on the same market period; they are not confidence intervals for performance across market periods. Bootstrap inference also depends on the observed period and block length.

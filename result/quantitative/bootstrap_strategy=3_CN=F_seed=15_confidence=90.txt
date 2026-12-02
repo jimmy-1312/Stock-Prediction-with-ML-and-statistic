@@ -1,0 +1,26 @@
+Source: strategy=3_CN=F_seed=15
+Bootstrap samples: 10000; bootstrap seed: 42
+Number of paired days: 474
+Model mean daily return:    0.107120%
+Baseline mean daily return: 0.066472%
+Mean daily difference:      0.040648%
+Linear annualized difference: 10.24%
+One-sided test: H0 mean difference <= 0; H1 mean difference > 0 (alpha = 0.1)
+
+Block length: 5 trading days
+One-sided bootstrap p-value: 0.0945
+One-sided 90% lower bound:   0.000980%
+Two-sided 90% CI: [-0.010615%, 0.092972%]
+Decision at 10%: Reject H0
+
+Block length: 10 trading days
+One-sided bootstrap p-value: 0.0981
+One-sided 90% lower bound:   0.000508%
+Two-sided 90% CI: [-0.011190%, 0.092605%]
+Decision at 10%: Reject H0
+
+Block length: 20 trading days
+One-sided bootstrap p-value: 0.0941
+One-sided 90% lower bound:   0.001262%
+Two-sided 90% CI: [-0.010083%, 0.092975%]
+Decision at 10%: Reject H0
