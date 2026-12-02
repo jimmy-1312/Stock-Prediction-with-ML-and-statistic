@@ -1,90 +1,102 @@
- # Stock Prediction
+# Stock Investment With ML and Statistics
 
-This project uses historical stock data and technical features to train a LightGBM **regression** model. Stocks are ranked by predicted next-day return and used to compare three portfolio strategies. The historical backtest showed a higher return than a buy-and-hold S&P 500 price-index baseline, subject to the limitations below.
+This project combines **machine learning and statistics** to investigate whether a stock-selection strategy can outperform the S&P 500. After cleaning historical price data and extracting technical features, a LightGBM model ranks stocks by predicted next-day return. Separately, PCA and K-means clustering organize stocks into 11 groups based on historical return patterns. The ranking and groups are then used to construct three portfolio strategies with different levels of concentration.
 
-## File structure
+## Project workflow
 
 ```text
-main.py                  Main experiment and backtest script
-return_analysis.py       Paired circular block bootstrap of daily returns
-requirements.txt         Python dependencies
-tests/                   Automated unit and pipeline tests
+(ML side)Features -> LightGBM --> cross-sectional Ranking
+(Statistics side)Returns data -> PCA + Clustering --> Groups of stocks
 
-data/
-	download_data.py       Download prices and generate features
-	feat_eng.py            Technical feature calculations
-	load_data.py           Load and filter stock data
-	preprocess.py          Normalization and train-validation split
-
-model/
-    lightGBM.py            LightGBM training function
-    LSTM.py                LSTM model(you can skip this for now)          
-    MLP.py                 MLP model(you can skip this for now)
-
-profolio/
-    commission.py          Trading-fee calculations
-    profolio.py            Portfolio state and trading operations
-    strategies.py          Three stock-selection rules
-    tools.py               Portfolio simulation and plot utilities
-
-quantitative/
-    tools.py               Performance metrics and report utilities
-
-save/
-    data/                  Downloaded raw data
-    features_20/           Generated feature data
-
-result/
-    profolio/              Portfolio performance plots
-    quantitative/          Quantitative reports
+(Combined)Ranking + Grouping --> 3 strategies
 ```
+
+### Machine learning: ranking stocks
+
+The pipeline downloads daily open, high, low, close and volume data, filters stocks with incomplete histories, and constructs 20 technical features(See [Feature explaination](feature_explanation.md) for more insight). A chronological split separates training and testing data. LightGBM is trained as a regression model to predict next-day returns; its predictions are used to rank eligible stocks on each test date.
+
+### Statistics: grouping stocks
+
+PCA is applied to standardized historical stock returns. The first principal component is removed because it is strongly associated with the broad market. The remaining PC2-PC10 loadings are weighted by their eigenvalues, normalized, and clustered with K-means to produce 11 groups. These groups describe historical co-movement, not official industry classifications or guaranteed future correlations.
+
+The grouping uses `PCA/input/stock_returns.csv` and `PCA/input/base_returns.csv`. Its output is stored in `PCA/output/stock_groups.json`; diagnostic graphs and tables are saved in `PCA/graph_result/` and `PCA/text_result/`. See [the PCA report](PCA/report.md) for the calculations and group analysis.
+
+### Three portfolio strategies
+
+| Strategy | Selection rule | Purpose |
+|---|---|---|
+| **1: Normal** | Select the top 50 ranked stocks. | Use the model ranking directly as a reference strategy. |
+| **2: Aggressive** | From the top 50, retain stocks in the three most represented groups. | Concentrate on groups most favored by the model. |
+| **3: Conservative** | Consider the top half of the ranking and select at most five highest-ranked stocks per group. | Limit group concentration while retaining relatively high-ranked stocks. |
+
+For Strategy 2, ties in group counts are resolved by the highest-ranked stock in the tied group. Strategy 3 can select up to 55 stocks; some groups may contribute fewer than five or none. These labels describe the selection rules, not guaranteed risk levels.
+
+The backtest sells stocks that leave the selection and divides available cash equally among new purchases. Existing holdings are retained rather than rebalanced, so portfolio weights can drift. If cash is insufficient to cover minimum commissions for new holdings, the portfolio sells and repurchases its selection to fund the expansion. Commissions are included.
+
+## Results
+
+The following example uses model seed 15, the default test period (2024-10-08 to 2026-08-31), $100,000 initial capital, and no cross-sectional normalization. The benchmark is a buy-and-hold S&P 500 price index.
+
+| Metric | Strategy 1 | Strategy 2 | Strategy 3 | S&P 500 |
+|---|---:|---:|---:|---:|
+| Annualized return | 35.47% | 37.02% | 28.65% | 16.67% |
+| Maximum drawdown | -20.65% | -24.93% | -18.13% | -18.90% |
+| Sharpe ratio | 1.21 | 1.15 | 1.21 | 0.78 |
+
+Strategy 2 achieved the highest return in this backtest but also the largest drawdown. Strategy 3 had a lower return than Strategies 1 and 2, but a smaller observed drawdown than the benchmark and a higher Sharpe ratio. These are historical results, not guarantees of future performance.
+
+![Portfolio performance for the three strategies, random portfolio, and S&P 500](result/profolio/k=50_CN=F_seed=15_initial=0.1m_strategies.png)
+
+The [comparison CSV](result/quantitative/k=50_CN=F_seed=15_initial=0.1m_strategies.csv) also reports mean Rank IC and positive IC rate. These evaluate the shared model ranking across the full universe, rather than each allocation rule separately.
+
+### Paired return hypothesis test
+
+For Strategy 1 versus the S&P 500, the observed mean daily return difference over 474 paired days was **0.065483 percentage points**. A one-sided circular block bootstrap tests \(H_0: \mu_d \leq 0\) against \(H_1: \mu_d > 0\), where \(d\) is the strategy-minus-benchmark daily return.
+
+| Block length | One-sided p-value | 95% lower bound (percentage points per day) | Decision at 5% |
+|---|---:|---:|---|
+| 5 days | 0.0524 | -0.001021 | Fail to reject |
+| 10 days | 0.0512 | -0.000236 | Fail to reject |
+| 20 days | 0.0485 | 0.000698 | Reject |
+
+These results use 10,000 bootstrap samples and seed 42. The decision is sensitive to block length and does not establish future or risk-adjusted outperformance. See the [full Strategy 1 test results](result/quantitative/bootstrap_strategy=1_CN=F_seed=15_confidence=95.txt).
 
 ## Run the project
 
-Requirements:
-
-- Python 3.10 or newer
-- Internet access for downloading data with `yfinance`
-- (Optional) I encourage to use Anaconda to create seperate env
-
-From the project root, run:
+Install the dependencies from the project root using Python 3.10 or newer. An internet connection is needed to download market data. I encourage to use a seperate conda env.
 
 ```powershell
-
-conda activate [your_new_env]
 pip install -r requirements.txt
-$env:PYTHONUTF8 = "1"
 python main.py
 ```
 
-`main.py` will:
+The main script downloads missing data, generates features, trains the model, and runs all three strategies. It reads the existing group file rather than generating groups automatically. The comparison chart and CSV are written to `result/profolio/` and `result/quantitative/`, respectively.
 
-1. Download missing stock price data.
-2. Generate the selected 20 features.
-3. Remove stocks with incomplete data.
-4. Optionally apply cross-sectional normalization with `cross_norm`.
-5. Split the data into training and validation periods.
-6. Train the LightGBM model.
-7. Backtest the model performance in real world investment with commission fee
-8. Provide Quantitative result
-(the backtesting and quantitative result will be stored in result/profolio and result/quantitative)
-
-Options can be supplied without editing the implementation. For example:
+To regenerate the groups and diagnostics from the return inputs:
 
 ```powershell
-python main.py --cross-norm --seeds 15 43
-python main.py --help
+python PCA/stocks_grouping.py
 ```
 
-The original default split, backtest dates and initial capital are retained. The feature dates and benchmark/stock price dates must align exactly; changing the split or dates may require changing both together. The random baseline uses a reproducible seed for each run.
+This writes outputs under `PCA/`, including the group file used by the backtest. The input dates must match between the stock and benchmark files. Regenerating outputs can replace existing grouping results.
 
-The three strategies use the groups in `PCA/output/stock_groups.json`:
+Additional experiment options are available through:
 
-1. Select the top 50 stocks.
-2. Among those top 50, keep only stocks belonging to the three groups with the most selections. Count ties are resolved by the highest-ranked stock in the group.
-3. Consider only the top half of all stocks, then select at most five of the highest-ranked stocks in each group. Groups with fewer than five stocks in the top half contribute fewer, and some may contribute none. For an odd number of eligible stocks, the top-half count is rounded down. The run stops if any eligible stock lacks a group.
+```powershell
+python main.py --help
+python main.py --seeds 15 43
+```
 
-The existing portfolio trading logic is retained: available cash is divided equally among newly purchased stocks, while continuing holdings are not rebalanced and their weights may drift. If there is not enough cash to cover minimum commissions for new holdings, all selected holdings are sold and repurchased to fund the expansion, incurring trading fees.
+Feature and price dates must align exactly; changing the split or test dates may require changing both together.
+
+To calculate paired returns in memory and run the bootstrap for a chosen strategy:
+
+```powershell
+python return_analysis.py --strategy 3
+python return_analysis.py --strategy 2 --model-seed 15 --confidence-level 90
+```
+
+Choose `--strategy 1`, `2`, or `3`. The default confidence level is 95%; `--confidence-level` accepts a percentage between 0 and 100. Test results are saved in `result/quantitative/`; existing files are not overwritten, so use `--output` to select another destination if needed. `--model-seed` controls training, while `--seed` controls the bootstrap. An existing paired-return CSV can also be supplied as a positional argument; see `python return_analysis.py --help`.
 
 Run the automated tests with:
 
@@ -92,81 +104,24 @@ Run the automated tests with:
 python -m unittest discover -s tests -v
 ```
 
-## Results
+## Project structure
 
-The script saves:
-
-- A portfolio chart in `result/profolio/`
-- A quantitative comparison CSV in `result/quantitative/`
-
-The chart compares the three strategies, a random portfolio and the S&P 500. The CSV compares the three strategies and the benchmark using the existing annualized return, maximum drawdown, Sharpe ratio, mean Rank IC and positive IC rate. Rank IC and positive IC rate evaluate the same model ranking across the full stock universe, so they are identical for the three strategies rather than strategy-specific. New comparison files have a `_strategies` suffix, preserving historical result files.
-
-### Portfolio performance(with a random seed)
-
-![Portfolio without normalization](result/profolio/k=50_CN=F_seed=67_initial=0.1m.png)
-
-![Portfolio with normalization](result/profolio/k=50_CN=T_seed=67_initial=0.1m.png)
-
-### Quantitative results
-
-| Metric | Without normalization | With normalization |
-|---|---:|---:|
-| Annualized return | 34.58% | 35.22% |
-| S&P 500 annualized return | 16.67% | 16.67% |
-| Maximum drawdown | -21.27% | -28.88% |
-| Mean IC | 0.0094 | 0.0105 |
-| Positive IC days | 51.49% | 54.71% |
-| Sharpe ratio | 1.18 | 1.13 |
-
-Normalization increased the annualized return and ranking performance slightly, but it also increased the maximum drawdown.
-
-Full reports:
-
-- [Without normalization](result/quantitative/summary_k=50_CN=F.csv)
-- [With normalization](result/quantitative/summary_k=50_CN=T.csv)
-
-### Paired return analysis
-
-The existing `return_data.csv` contains 474 paired daily returns. The mean daily return was 0.131954% for the model and 0.066472% for the baseline, a difference of 0.065483 percentage points. The linear annualized difference, `252 × mean daily difference`, is 16.50 percentage points; it is not the difference in compounded annualized returns.
-
-For the one-sided test of whether mean model return exceeds mean baseline return, 10,000 circular block-bootstrap samples (seed 42) gave:
-
-| Block length | p-value | Two-sided 95% basic CI (daily difference, percentage points) |
-|---|---:|---:|
-| 5 days | 0.0524 | [-0.013357, 0.146817] |
-| 10 days | 0.0512 | [-0.014119, 0.145115] |
-| 20 days | 0.0485 | [-0.013323, 0.141004] |
-
-With the 10-day block, the null was not rejected at the 5% level. The conclusion is borderline and sensitive to block length; these results do not prove future or risk-adjusted outperformance. The legacy input has no dates, so its original alignment should be verified.
-
-Reproduce the existing return analysis:
-
-```powershell
-python return_analysis.py return_data.csv
+```text
+main.py                  Train and backtest the strategies
+return_analysis.py       Paired circular block-bootstrap analysis
+data/                    Data download, feature engineering and preprocessing
+model/                   LightGBM and other model implementations
+PCA/                     Return inputs, stock grouping and diagnostics
+profolio/                Portfolio simulation, strategies and commissions
+quantitative/            Performance metrics and result reports
+result/                  Portfolio plots and quantitative outputs
+tests/                   Automated tests
 ```
 
-To generate paired daily returns from a fresh backtest and test a strategy:
+## Limitations
 
-```powershell
-python return_analysis.py --strategy 3
-python return_analysis.py --strategy 2 --cross-norm --model-seed 15 --confidence-level 90
-```
-
-Choose `--strategy 1`, `2`, or `3`. The backtest uses the defaults from `main.py` and computes paired returns in memory. The test results are saved as a text file in `result/quantitative/`; use `--output` to select another path. Existing files are not overwritten. `--model-seed` controls training, while `--seed` controls the bootstrap. Without `--strategy`, the command continues to analyze an existing CSV.
-
-The reported decision uses the existing **one-sided** test, H0: mean strategy-minus-baseline return <= 0 versus H1: > 0. `--confidence-level` accepts a percentage between 0 and 100 (default 95); the significance level is 100% minus the confidence level. Decisions are shown for each block length and can be sensitive to that choice. This tests mean return, not risk-adjusted performance; the backtest limitations below also apply.
-
-### Backtest limitations
-
-- **Potential look-ahead bias:** some features use the day's final close, high, low or volume, while the simulator trades at that same close. The existing timing is retained for comparability, but may not be executable and can overstate performance.
-- The current PCA groups use a return beginning on 2024-10-08, the first default backtest day. Applying those groups at that day's close also introduces look-ahead bias; fit groups only using information available before each trading decision for an unbiased evaluation.
-- The benchmark is the S&P 500 price index, not necessarily an investable total-return series. Verify dividend treatment, slippage and costs before interpreting comparisons.
-- The stock universe and selection of features or model settings may introduce survivorship or selection bias. Use a genuinely untouched chronological test period and consider multiple-testing effects.
-- Summary intervals across model seeds measure variation among those runs on the same market period; they are not confidence intervals for performance across market periods. Bootstrap inference also depends on the observed period and block length.
-
-## Future work
-
-- Investigate why Cross-Norm causes a larger Maxdown, direction including (1)only measure the daily IC of the selected 50 stocks,(2)Record the daily return over the whole validation period, and see where the drawdown occur.
-- Add risk consideration(Risk model), and bull/bear market identifier, since Cross-Norm Enabled may overperform Cross-Norm Disabled in Bull Market, and conversely underperform in bear market
-- Feauture explainable and visualization, also should explain evaluation metrics
-- More models
+- **Potential look-ahead bias:** some features use the day's final close, high, low or volume, while the simulator trades at that same close. This may not be executable and can overstate performance.
+- The PCA input includes a return beginning on 2024-10-08, the first default backtest day. Using those groups at that day's close introduces look-ahead bias; groups should be fitted using only information available before each trading decision.
+- The benchmark is a price index, not necessarily an investable total-return series. The fee model is an approximation and does not capture all trading frictions, including slippage.
+- Universe construction and model selection may introduce survivorship or selection bias. The results cover one historical test period; further chronological out-of-sample evaluation is needed.
+- Bootstrap inference depends on the observed period and block length. Variation across model seeds on the same market history does not measure uncertainty across different market histories.
